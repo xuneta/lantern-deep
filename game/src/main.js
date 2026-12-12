@@ -259,8 +259,12 @@ canvas.addEventListener('click', (e) => {
   const tx = Math.floor((p.x + game.cam.x) / TILE);
   const ty = Math.floor((p.y + game.cam.y) / TILE);
   if (isWall(game.maze, tx, ty)) return;
+  // Only explored ground is clickable: fogged tiles are unknown, so the
+  // keeper never paths into (or through) what the lantern has not shown.
+  if (!game.explored[ty * game.maze.cols + tx]) return;
   const sx = Math.floor(game.player.x / TILE), sy = Math.floor(game.player.y / TILE);
-  const path = findPath(game.maze, sx, sy, tx, ty);
+  const known = (x, y) => game.explored[y * game.maze.cols + x] === 1;
+  const path = findPath(game.maze, sx, sy, tx, ty, known);
   if (path && path.length > 1) {
     game.path = path.slice(1);
     game.pathTarget = { x: tx, y: ty };

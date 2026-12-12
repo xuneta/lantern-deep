@@ -81,7 +81,7 @@ export function distanceField(maze, sx, sy) {
 
 // Shortest tile path from A to B (inclusive), or null. Used for click-to-walk
 // and for placing the exit at the far end of the maze.
-export function findPath(maze, sx, sy, tx, ty) {
+export function findPath(maze, sx, sy, tx, ty, passable = null) {
   const { cols, rows, grid } = maze;
   if (isWall(maze, tx, ty)) return null;
   const prev = new Int32Array(cols * rows).fill(-2);
@@ -96,6 +96,7 @@ export function findPath(maze, sx, sy, tx, ty) {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const ni = ny * cols + nx;
       if (grid[ni] === 1 || prev[ni] !== -2) continue;
+      if (passable && !passable(nx, ny)) continue;
       prev[ni] = cur;
       queue.push(ni);
     }
