@@ -12,7 +12,7 @@ import {
 import { isWall as tileIsWall } from './maze.js';
 import { SoundBank } from './audio.js';
 
-const VIEW = { w: 1280, h: 800 };
+const VIEW = { w: 1600, h: 1000 };
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const fog = document.createElement('canvas');
@@ -23,9 +23,9 @@ const SHOT = params.get('shot');
 const SHOT_SEED = Number(params.get('seed') || 20261212);
 
 const DIFFICULTIES = [
-  { name: 'Wanderer', light: 352, shardDelta: -1, parScale: 1.5, blurb: 'a bright lantern, fewer shards' },
-  { name: 'Keeper', light: 304, shardDelta: 0, parScale: 1.15, blurb: 'the way it was meant to be walked' },
-  { name: 'Deepdark', light: 238, shardDelta: 1, parScale: 0.95, blurb: 'a small flame and one shard more' },
+  { name: 'Wanderer', light: 432, shardDelta: -1, parScale: 1.5, blurb: 'a bright lantern, fewer shards' },
+  { name: 'Keeper', light: 374, shardDelta: 0, parScale: 1.15, blurb: 'the way it was meant to be walked' },
+  { name: 'Deepdark', light: 292, shardDelta: 1, parScale: 0.95, blurb: 'a small flame and one shard more' },
 ];
 
 const game = {
@@ -36,7 +36,7 @@ const game = {
   player: { x: 0, y: 0, vx: 0, vy: 0, faceX: 1, speedNow: 0, sprinting: false },
   cam: { x: 0, y: 0 },
   time: 0, moves: 0, lastTile: '', steps: 0,
-  lightRadius: 252, unlocked: false, gateWarned: false,
+  lightRadius: 310, unlocked: false, gateWarned: false,
   echo: 0, echoMax: 1.15, echoCooldown: 0,
   stamina: 1, path: null, pathTarget: null, hoverTile: null,
   particles: new Particles(), motes: [], wisps: [], wispInvuln: 0, themeName: '',
@@ -148,7 +148,7 @@ function snapCamera() {
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 function collides(x, y) {
-  const r = 13;
+  const r = 16;
   for (const [ox, oy] of [[-r, -r], [r, -r], [-r, r], [r, r], [0, -r], [0, r], [-r, 0], [r, 0]]) {
     if (isWall(game.maze, Math.floor((x + ox) / TILE), Math.floor((y + oy) / TILE))) return true;
   }
@@ -302,7 +302,7 @@ function update(dt, now) {
   const wantSprint = keys.has('shift') && game.stamina > 0.02;
   p.sprinting = wantSprint && (ax || ay || game.path);
   game.stamina = clamp(game.stamina + (p.sprinting ? -dt * 0.42 : dt * 0.3), 0, 1);
-  const speed = p.sprinting ? 268 : 178;
+  const speed = p.sprinting ? 330 : 218;
 
   if (!ax && !ay && game.path && game.path.length) {
     const [tx, ty] = game.path[0];
@@ -360,7 +360,7 @@ function update(dt, now) {
   game.shards.forEach((s, i) => {
     if (s.taken) return;
     const dx = p.x - (s.x + 0.5) * TILE, dy = p.y - (s.y + 0.5) * TILE;
-    if (dx * dx + dy * dy < 30 * 30) {
+    if (dx * dx + dy * dy < 37 * 37) {
       s.taken = true;
       const got = game.shards.filter((q) => q.taken).length;
       sound.shard(got - 1);
@@ -379,7 +379,7 @@ function update(dt, now) {
   // The gate.
   const gdx = p.x - (game.exit.x + 0.5) * TILE;
   const gdy = p.y - (game.exit.y + 0.5) * TILE;
-  if (gdx * gdx + gdy * gdy < 30 * 30) {
+  if (gdx * gdx + gdy * gdy < 37 * 37) {
     if (game.unlocked) winLevel();
     else if (!game.gateWarned) {
       game.gateWarned = true;
@@ -398,7 +398,7 @@ function update(dt, now) {
     const d = Math.hypot(dx, dy);
     w.wander += dt * 0.7;
     let tx = Math.cos(w.wander) * 26, ty = Math.sin(w.wander * 1.3) * 26;
-    if (d < 300) {
+    if (d < 368) {
       const pull = 62 * (1 - d / 340);
       tx += (dx / (d || 1)) * pull;
       ty += (dy / (d || 1)) * pull;
@@ -535,6 +535,37 @@ function drawWorld(now) {
   warm.addColorStop(1, 'rgba(255,190,100,0)');
   ctx.fillStyle = warm;
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+  // Bloom: additive halos around every warm light source in frame.
+  ctx.globalCompositeOperation = 'lighter';
+  const bloom = (bx, by, r, a) => {
+    const g = ctx.createRadialGradient(bx, by, 2, bx, by, r);
+    g.addColorStop(0, `rgba(255,205,120,${a})`);
+    g.addColorStop(0.4, `rgba(255,160,70,${a * 0.35})`);
+    g.addColorStop(1, 'rgba(255,160,70,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(bx - r, by - r, r * 2, r * 2);
+  };
+  bloom(lantern.lanternX - cam.x, lantern.lanternY - cam.y, 150, 0.34);
+  if (game.unlocked) bloom((game.exit.x + 0.5) * TILE - cam.x, (game.exit.y + 0.5) * TILE - cam.y, 190, 0.3);
+  for (const s of game.shards) {
+    if (!s.taken) bloom((s.x + 0.5) * TILE - cam.x, (s.y + 0.5) * TILE - cam.y, 84, 0.26);
+  }
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (isWall(game.maze, tx, ty) && !isWall(game.maze, tx, ty + 1) && hasTorch(tx, ty)
+          && game.explored[ty * game.maze.cols + tx]) {
+        bloom(tx * TILE + TILE / 2 - cam.x, ty * TILE + TILE - 20 - cam.y, 104, 0.2);
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // Cinematic grade: cool shadows at the corners, warm heart.
+  const grade = ctx.createRadialGradient(VIEW.w / 2, VIEW.h / 2, VIEW.h * 0.3, VIEW.w / 2, VIEW.h / 2, VIEW.h);
+  grade.addColorStop(0, 'rgba(255,190,110,0.03)');
+  grade.addColorStop(0.7, 'rgba(20,30,60,0.05)');
+  grade.addColorStop(1, 'rgba(8,12,30,0.16)');
+  ctx.fillStyle = grade;
+  ctx.fillRect(0, 0, VIEW.w, VIEW.h);
   // Faint god-rays turning slowly inside the lantern light.
   ctx.save();
   ctx.translate(game.player.x - cam.x, game.player.y - cam.y);
@@ -562,7 +593,10 @@ function drawWorld(now) {
 
 function drawHud(now) {
   // Top bar: depth, clock against par, moves, shards, echo, stamina.
-  ctx.fillStyle = 'rgba(8,11,20,0.78)';
+  const hudGrad = ctx.createLinearGradient(0, 0, 0, 54);
+  hudGrad.addColorStop(0, 'rgba(18,24,42,0.92)');
+  hudGrad.addColorStop(1, 'rgba(7,10,18,0.88)');
+  ctx.fillStyle = hudGrad;
   ctx.fillRect(0, 0, VIEW.w, 54);
   ctx.fillStyle = 'rgba(202,161,90,0.5)';
   ctx.fillRect(0, 54, VIEW.w, 1.5);
@@ -586,14 +620,14 @@ function drawHud(now) {
     ctx.fillText(value, x, 45);
   };
   const overPar = game.time > game.parTime;
-  stat(330, 'TIME', fmtTime(game.time), overPar ? '#e08a7a' : '#f3e7cf');
+  stat(430, 'TIME', fmtTime(game.time), overPar ? '#e08a7a' : '#f3e7cf');
   ctx.fillStyle = 'rgba(243,231,207,0.5)';
   ctx.font = '13px Georgia, serif';
-  ctx.fillText(`par ${fmtTime(game.parTime)}`, 408, 45);
-  stat(492, 'MOVES', String(game.moves));
-  stat(600, 'SHARDS', '');
+  ctx.fillText(`par ${fmtTime(game.parTime)}`, 512, 45);
+  stat(620, 'MOVES', String(game.moves));
+  stat(742, 'SHARDS', '');
   game.shards.forEach((s, i) => {
-    const x = 606 + i * 26, y = 36;
+    const x = 750 + i * 28, y = 36;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(Math.PI / 4);
@@ -614,8 +648,8 @@ function drawHud(now) {
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.roundRect(x, 30, 92 * clamp(frac, 0, 1), 9, 4.5); ctx.fill();
   };
-  bar(748, game.echoCooldown > 0 ? 'ECHO …' : 'ECHO [SPACE]', 1 - game.echoCooldown / 6, '#8fd0e8');
-  bar(862, 'SPRINT [SHIFT]', game.stamina, '#d9a441');
+  bar(918, game.echoCooldown > 0 ? 'ECHO …' : 'ECHO [SPACE]', 1 - game.echoCooldown / 6, '#8fd0e8');
+  bar(1046, 'SPRINT [SHIFT]', game.stamina, '#d9a441');
   ctx.fillStyle = 'rgba(243,231,207,0.55)';
   ctx.font = '12.5px Georgia, serif';
   ctx.textAlign = 'right';
@@ -623,7 +657,7 @@ function drawHud(now) {
   ctx.fillText(game.muted ? 'muted [M]' : 'sound on [M]', VIEW.w - 22, 44);
   ctx.textAlign = 'left';
 
-  drawMinimap(ctx, game, { x: VIEW.w - 232, y: 68, w: 212, h: 196 }, now);
+  drawMinimap(ctx, game, { x: VIEW.w - 292, y: 68, w: 270, h: 250 }, now);
 
   if (game.message && performance.now() / 1000 < game.messageUntil) {
     ctx.font = 'italic 600 21px Georgia, serif';

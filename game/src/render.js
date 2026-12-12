@@ -5,7 +5,7 @@
 
 import { hash2, isWall } from './maze.js';
 
-export const TILE = 46;
+export const TILE = 56;
 
 // Each depth has its own cavern mood: drowned blue, moss green,
 // ember red, violet deep. The lantern and ember stay warm throughout,
@@ -67,6 +67,7 @@ export class Particles {
     this.list = this.list.filter((p) => p.life < p.maxLife);
   }
   draw(ctx, cam) {
+    ctx.globalCompositeOperation = 'lighter';
     for (const p of this.list) {
       const t = 1 - p.life / p.maxLife;
       ctx.globalAlpha = t * 0.9;
@@ -80,6 +81,7 @@ export class Particles {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
   }
 }
 
@@ -90,8 +92,22 @@ function tileRect(ctx, tx, ty, cam) {
 export function drawFloorTile(ctx, tx, ty, cam, time) {
   const [x, y] = tileRect(ctx, tx, ty, cam);
   const v = hash2(tx, ty, 7);
-  ctx.fillStyle = v > 0.5 ? PALETTE.floorA : PALETTE.floorB;
+  const fg = ctx.createLinearGradient(x, y, x + TILE, y + TILE);
+  fg.addColorStop(0, v > 0.5 ? PALETTE.floorA : PALETTE.floorB);
+  fg.addColorStop(1, v > 0.5 ? PALETTE.floorB : PALETTE.floorEdge);
+  ctx.fillStyle = fg;
   ctx.fillRect(x, y, TILE, TILE);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillRect(x, y, TILE, 2);
+  ctx.fillRect(x, y, 2, TILE);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(x, y + TILE - 3, TILE, 3);
+  for (let i = 0; i < 5; i++) {
+    const sx = x + 5 + hash2(tx, ty, 70 + i) * (TILE - 10);
+    const sy = y + 5 + hash2(tx, ty, 80 + i) * (TILE - 10);
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.18)';
+    ctx.beginPath(); ctx.arc(sx, sy, 1 + hash2(tx, ty, 90 + i) * 1.8, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.strokeStyle = PALETTE.floorEdge;
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
@@ -164,8 +180,19 @@ export function drawWallTile(ctx, maze, tx, ty, cam) {
   const ir = isWall(maze, tx + 1, ty) ? 0 : 3;
   const it = isWall(maze, tx, ty - 1) ? 0 : 3;
   const ib = belowOpen ? 12 : 0;
-  ctx.fillStyle = v > 0.6 ? PALETTE.wallTopLit : PALETTE.wallTop;
+  const wg = ctx.createLinearGradient(x, y + it, x, y + TILE - ib);
+  wg.addColorStop(0, PALETTE.wallTopLit);
+  wg.addColorStop(0.45, v > 0.6 ? PALETTE.wallTopLit : PALETTE.wallTop);
+  wg.addColorStop(1, PALETTE.wallFace);
+  ctx.fillStyle = wg;
   ctx.fillRect(x + il, y + it, TILE - il - ir, TILE - it - ib);
+  if (belowOpen) {
+    const sh = ctx.createLinearGradient(0, y + TILE - ib, 0, y + TILE + 14);
+    sh.addColorStop(0, 'rgba(0,0,0,0.42)');
+    sh.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sh;
+    ctx.fillRect(x, y + TILE - ib, TILE, ib + 14);
+  }
   ctx.fillStyle = 'rgba(255,255,255,0.10)';
   if (it) ctx.fillRect(x + il, y + it, TILE - il - ir, 3);
   if (il) ctx.fillRect(x + il, y + it, 3, TILE - it - ib);
@@ -518,7 +545,7 @@ export function drawDarkness(fog, fctx, game, cam, view, lantern, time) {
   const y0 = Math.max(0, Math.floor(cam.y / TILE));
   const x1 = Math.min(game.maze.cols - 1, Math.ceil((cam.x + view.w) / TILE));
   const y1 = Math.min(game.maze.rows - 1, Math.ceil((cam.y + view.h) / TILE));
-  fctx.fillStyle = 'rgba(0,0,0,0.40)';
+  fctx.fillStyle = 'rgba(0,0,0,0.47)';
   for (let ty = y0; ty <= y1; ty++) {
     for (let tx = x0; tx <= x1; tx++) {
       if (!game.explored[ty * game.maze.cols + tx]) continue;
@@ -531,8 +558,9 @@ export function drawDarkness(fog, fctx, game, cam, view, lantern, time) {
   const lx = lantern.x - cam.x, ly = lantern.y - cam.y;
   const light = fctx.createRadialGradient(lx, ly, radius * 0.12, lx, ly, radius);
   light.addColorStop(0, 'rgba(0,0,0,1)');
-  light.addColorStop(0.55, 'rgba(0,0,0,0.92)');
-  light.addColorStop(0.85, 'rgba(0,0,0,0.45)');
+  light.addColorStop(0.5, 'rgba(0,0,0,0.94)');
+  light.addColorStop(0.78, 'rgba(0,0,0,0.62)');
+  light.addColorStop(0.93, 'rgba(0,0,0,0.22)');
   light.addColorStop(1, 'rgba(0,0,0,0)');
   fctx.fillStyle = light;
   fctx.fillRect(lx - radius, ly - radius, radius * 2, radius * 2);
@@ -596,7 +624,10 @@ export function drawDarkness(fog, fctx, game, cam, view, lantern, time) {
 export function drawMinimap(ctx, game, box, time) {
   const { maze } = game;
   ctx.save();
-  ctx.fillStyle = 'rgba(8,11,20,0.82)';
+  const mg = ctx.createLinearGradient(box.x, box.y, box.x, box.y + box.h);
+  mg.addColorStop(0, 'rgba(16,22,38,0.92)');
+  mg.addColorStop(1, 'rgba(6,9,17,0.92)');
+  ctx.fillStyle = mg;
   ctx.strokeStyle = 'rgba(202,161,90,0.55)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
