@@ -7,14 +7,35 @@ import { hash2, isWall } from './maze.js';
 
 export const TILE = 46;
 
-const PALETTE = {
-  floorA: '#2e3648', floorB: '#283041', floorEdge: '#1a2130',
-  puddle: '#38607e', moss: '#38604a',
-  wallTop: '#55688c', wallTopLit: '#677ca3', wallFace: '#2b3549',
-  wallEdge: '#10151f', crack: '#171e2c',
+// Each depth has its own cavern mood: drowned blue, moss green,
+// ember red, violet deep. The lantern and ember stay warm throughout,
+// so the keeper always reads against the stone.
+export const THEMES = [
+  { name: 'the Drowned Halls', floorA: '#2e3648', floorB: '#283041', floorEdge: '#1a2130',
+    puddle: '#3d6a8c', moss: '#38604a', wallTop: '#55688c', wallTopLit: '#6d84ad',
+    wallFace: '#2b3549', wallEdge: '#10151f', crack: '#171e2c', crystal: '#8fd0e8' },
+  { name: 'the Mossroot Warrens', floorA: '#2c3a34', floorB: '#25322c', floorEdge: '#16211c',
+    puddle: '#33655c', moss: '#4a7d4f', wallTop: '#4f6e5c', wallTopLit: '#648a72',
+    wallFace: '#27392f', wallEdge: '#0e1712', crack: '#14231a', crystal: '#a8e6a1' },
+  { name: 'the Ember Vaults', floorA: '#3d2f33', floorB: '#34282c', floorEdge: '#211619',
+    puddle: '#7a4a34', moss: '#5c4a34', wallTop: '#7d5a52', wallTopLit: '#99705f',
+    wallFace: '#3c2a2c', wallEdge: '#1a0f10', crack: '#241315', crystal: '#ffb347' },
+  { name: 'the Violet Deep', floorA: '#322e48', floorB: '#2a2740', floorEdge: '#191630',
+    puddle: '#4a4a8c', moss: '#3d3866', wallTop: '#605a8c', wallTopLit: '#786fa8',
+    wallFace: '#2f2b49', wallEdge: '#120f24', crack: '#1a1733', crystal: '#c9a8ff' },
+];
+let PALETTE = { ...THEMES[0],
   ember: '#ffb347', emberCore: '#fff3d6', gateGlow: '#ffd98a',
-  cloak: '#7a3b4f', cloakDark: '#5c2a3b', skin: '#e8c39a',
-};
+  cloak: '#7a3b4f', cloakDark: '#5c2a3b', skin: '#e8c39a' };
+export function setTheme(depth) {
+  const t = THEMES[(depth - 1) % THEMES.length];
+  PALETTE = { ...t, ember: '#ffb347', emberCore: '#fff3d6', gateGlow: '#ffd98a',
+    cloak: '#7a3b4f', cloakDark: '#5c2a3b', skin: '#e8c39a' };
+  return t.name;
+}
+// Wall torches: a fixed hash decides which south faces carry a brazier,
+// so render and darkness agree without storing state.
+export function hasTorch(tx, ty) { return hash2(tx, ty, 91) > 0.93; }
 
 export class Particles {
   constructor() { this.list = []; }
@@ -53,6 +74,10 @@ export class Particles {
       ctx.beginPath();
       ctx.arc(p.x - cam.x, p.y - cam.y, p.size * t + 0.4, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = t * 0.5;
+      ctx.beginPath();
+      ctx.arc(p.x - cam.x, p.y - cam.y, (p.size * t + 0.4) * 2.6, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
@@ -82,6 +107,22 @@ export function drawFloorTile(ctx, tx, ty, cam, time) {
     ctx.globalAlpha = 0.55 + 0.15 * Math.sin(time * 1.6 + tx * 3 + ty);
     ctx.beginPath();
     ctx.ellipse(x + TILE / 2, y + TILE / 2 + 4, TILE * 0.34, TILE * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Rain rings spreading across the puddle, and a lantern sparkle.
+    ctx.strokeStyle = 'rgba(210,235,255,0.5)';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 2; i++) {
+      const phase = (time * 0.55 + v * 7 + i * 0.5) % 1;
+      ctx.globalAlpha = 0.5 * (1 - phase);
+      ctx.beginPath();
+      ctx.ellipse(x + TILE / 2, y + TILE / 2 + 4, 3 + phase * TILE * 0.3,
+        2 + phase * TILE * 0.17, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.35 + 0.3 * Math.sin(time * 3.1 + tx * 5 + ty * 2);
+    ctx.fillStyle = '#eaf6ff';
+    ctx.beginPath();
+    ctx.ellipse(x + TILE * 0.4, y + TILE * 0.52, 5, 1.6, -0.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
   } else if (v < 0.1) {
@@ -158,6 +199,105 @@ export function drawWallTile(ctx, maze, tx, ty, cam) {
     ctx.fill();
     ctx.globalAlpha = 1;
   }
+  if (v > 0.9) {
+    // A crystal cluster growing out of the slab, catching the light.
+    const cx = x + TILE * (0.3 + v * 0.4), cy = y + TILE * 0.42;
+    const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, 20);
+    glow.addColorStop(0, PALETTE.crystal + '55');
+    glow.addColorStop(1, PALETTE.crystal + '00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - 20, cy - 20, 40, 40);
+    ctx.fillStyle = PALETTE.crystal;
+    ctx.strokeStyle = 'rgba(10,14,22,0.55)';
+    ctx.lineWidth = 1;
+    for (const [dx, h, w] of [[-5, 11, 4.4], [1, 16, 5.4], [6.5, 9, 3.8]]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx - w / 2, cy + 5);
+      ctx.lineTo(cx + dx, cy + 5 - h);
+      ctx.lineTo(cx + dx + w / 2, cy + 5);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath(); ctx.arc(cx + 1, cy - 9, 1.5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// A brazier bolted to a south wall face, flame dancing. Drawn after the
+// walls so it sits in front of the stone; its light is cut into the
+// darkness layer separately.
+export function drawTorch(ctx, tx, ty, cam, time) {
+  const x = tx * TILE + TILE / 2 - cam.x;
+  const y = ty * TILE + TILE - 12 - cam.y;
+  const flick = 0.82 + 0.18 * Math.sin(time * 13 + tx * 7 + ty * 3) * Math.sin(time * 5.7 + tx);
+  const glow = ctx.createRadialGradient(x, y - 8, 2, x, y - 8, 58 * flick);
+  glow.addColorStop(0, 'rgba(255,196,100,0.55)');
+  glow.addColorStop(0.5, 'rgba(255,150,60,0.18)');
+  glow.addColorStop(1, 'rgba(255,150,60,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - 60, y - 68, 120, 120);
+  ctx.strokeStyle = '#241a10';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x, y + 9); ctx.lineTo(x, y - 2); ctx.stroke();
+  ctx.fillStyle = '#4a3620';
+  ctx.strokeStyle = '#caa15a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x - 8, y - 4); ctx.lineTo(x + 8, y - 4);
+  ctx.lineTo(x + 4.5, y + 3); ctx.lineTo(x - 4.5, y + 3);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  const fh = 15 * flick;
+  const flame = ctx.createLinearGradient(x, y - 4 - fh, x, y - 3);
+  flame.addColorStop(0, 'rgba(255,240,190,0.95)');
+  flame.addColorStop(0.55, '#ffb347');
+  flame.addColorStop(1, '#d96f26');
+  ctx.fillStyle = flame;
+  ctx.beginPath();
+  ctx.moveTo(x - 5, y - 4);
+  ctx.quadraticCurveTo(x - 5.5, y - 4 - fh * 0.6, x + Math.sin(time * 9 + tx) * 2.2, y - 4 - fh);
+  ctx.quadraticCurveTo(x + 5.5, y - 4 - fh * 0.6, x + 5, y - 4);
+  ctx.closePath(); ctx.fill();
+}
+
+// A drowned wisp: a drifting shade with two cold eyes. It wants your
+// light; touching it costs time and throws you back.
+export function drawWisp(ctx, wisp, cam, time) {
+  const x = wisp.x - cam.x;
+  const y = wisp.y - cam.y + Math.sin(time * 2.3 + wisp.phase) * 4;
+  const halo = ctx.createRadialGradient(x, y, 2, x, y, 44);
+  halo.addColorStop(0, 'rgba(150,220,255,0.4)');
+  halo.addColorStop(1, 'rgba(150,220,255,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(x - 44, y - 44, 88, 88);
+  ctx.fillStyle = 'rgba(190,228,250,0.82)';
+  ctx.strokeStyle = 'rgba(90,140,190,0.7)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x - 13, y + 14);
+  ctx.quadraticCurveTo(x - 16, y - 12, x, y - 17);
+  ctx.quadraticCurveTo(x + 16, y - 12, x + 13, y + 14);
+  for (let i = 0; i < 4; i++) {
+    const wx = x + 13 - (i + 0.5) * 6.5;
+    ctx.quadraticCurveTo(wx, y + 9 + Math.sin(time * 6 + wisp.phase + i * 1.6) * 3.4,
+      x + 13 - (i + 1) * 6.5, y + 14);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  const look = wisp.faceX >= 0 ? 2.4 : -2.4;
+  ctx.fillStyle = '#0d2233';
+  for (const ex of [-5, 5]) {
+    ctx.beginPath();
+    ctx.ellipse(x + ex + look, y - 5, 2.5, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(160,230,255,0.95)';
+  for (const ex of [-5, 5]) {
+    ctx.beginPath(); ctx.arc(x + ex + look, y - 6, 1.05, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(13,34,51,0.75)';
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.arc(x + look, y + 4.5, 3, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
 }
 
 export function drawGate(ctx, gx, gy, cam, time, unlocked, shardsLeft) {
@@ -423,6 +563,31 @@ export function drawDarkness(fog, fctx, game, cam, view, lantern, time) {
   for (const s of game.shards) {
     if (!s.taken && game.explored[s.y * game.maze.cols + s.x]) glimmer(s.x, s.y, TILE * 1.1, 0.65);
   }
+  // Brazier light pools on explored south faces.
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (!isWall(game.maze, tx, ty) || isWall(game.maze, tx, ty + 1)) continue;
+      if (!hasTorch(tx, ty)) continue;
+      const gx = tx * TILE + TILE / 2 - cam.x;
+      const gy = ty * TILE + TILE - 16 - cam.y;
+      const fl = 0.9 + 0.1 * Math.sin(time * 12 + tx * 7);
+      const g = fctx.createRadialGradient(gx, gy, 4, gx, gy, TILE * 2.3 * fl);
+      g.addColorStop(0, 'rgba(0,0,0,0.95)');
+      g.addColorStop(0.6, 'rgba(0,0,0,0.55)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      fctx.fillStyle = g;
+      fctx.fillRect(gx - TILE * 2.4, gy - TILE * 2.4, TILE * 4.8, TILE * 4.8);
+    }
+  }
+  // Wisps carry their own cold glow through the dark.
+  for (const w of game.wisps || []) {
+    const gx = w.x - cam.x, gy = w.y - cam.y;
+    const g = fctx.createRadialGradient(gx, gy, 3, gx, gy, TILE * 1.5);
+    g.addColorStop(0, 'rgba(0,0,0,0.85)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    fctx.fillStyle = g;
+    fctx.fillRect(gx - TILE * 1.6, gy - TILE * 1.6, TILE * 3.2, TILE * 3.2);
+  }
   fctx.globalCompositeOperation = 'source-over';
 }
 
@@ -470,6 +635,14 @@ export function drawMinimap(ctx, game, box, time) {
     const r = Math.max(2.6, cell * 0.55) * (1 + 0.18 * Math.sin(time * 3));
     ctx.fillRect(-r / 1.4, -r / 1.4, r * 1.42, r * 1.42);
     ctx.restore();
+  }
+  for (const w of game.wisps || []) {
+    const wtx = Math.floor(w.x / TILE), wty = Math.floor(w.y / TILE);
+    if (!game.explored[wty * maze.cols + wtx]) continue;
+    ctx.fillStyle = '#a8dcff';
+    ctx.beginPath();
+    ctx.arc(ox + (w.x / TILE) * cell, oy + (w.y / TILE) * cell, Math.max(1.8, cell * 0.34), 0, Math.PI * 2);
+    ctx.fill();
   }
   // Keeper dot with a soft pulse ring.
   const px = ox + (game.player.x / TILE) * cell;

@@ -21,6 +21,8 @@ export class SoundBank {
     this.master.gain.value = this.muted ? 0 : 0.55;
     this.master.connect(this.ctx.destination);
     this.startDrone();
+    this.startPad();
+    this.scheduleDrips();
     return true;
   }
 
@@ -53,6 +55,71 @@ export class SoundBank {
     lfo.start();
     filter.connect(gain);
     gain.connect(this.master);
+  }
+
+  // A slow, drowned chord pad — Am, F, C, G washed in reverb-ish
+  // feedback delay, quiet enough to sit under the drone.
+  startPad() {
+    const ctx = this.ctx;
+    const delay = ctx.createDelay(1);
+    delay.delayTime.value = 0.42;
+    const fb = ctx.createGain(); fb.gain.value = 0.34;
+    const wet = ctx.createGain(); wet.gain.value = 0.5;
+    delay.connect(fb); fb.connect(delay);
+    delay.connect(wet); wet.connect(this.master);
+    this.padBus = ctx.createGain();
+    this.padBus.gain.value = 0.05;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 900;
+    this.padBus.connect(lp); lp.connect(this.master); lp.connect(delay);
+    const chords = [
+      [220, 261.63, 329.63], [174.61, 220, 261.63],
+      [196, 246.94, 293.66], [164.81, 196, 246.94],
+    ];
+    let step = 0;
+    const playChord = () => {
+      if (!this.ctx) return;
+      const t0 = ctx.currentTime;
+      for (const f of chords[step % chords.length]) {
+        for (const det of [-4, 3]) {
+          const osc = ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.value = f;
+          osc.detune.value = det;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, t0);
+          g.gain.linearRampToValueAtTime(0.16, t0 + 1.6);
+          g.gain.linearRampToValueAtTime(0.0001, t0 + 5.4);
+          osc.connect(g); g.connect(this.padBus);
+          osc.start(t0); osc.stop(t0 + 5.6);
+        }
+      }
+      step++;
+      this.padTimer = setTimeout(playChord, 4600);
+    };
+    playChord();
+  }
+
+  // Water dripping somewhere in the dark, now and then.
+  scheduleDrips() {
+    const drip = () => {
+      if (!this.ctx) return;
+      const f = 900 + Math.random() * 700;
+      this.tone(f, { type: 'sine', dur: 0.16, vol: 0.045, slide: -f * 0.45 });
+      this.tone(f, { type: 'sine', dur: 0.12, vol: 0.016, delay: 0.31, slide: -f * 0.45 });
+      this.dripTimer = setTimeout(drip, 2600 + Math.random() * 6500);
+    };
+    this.dripTimer = setTimeout(drip, 1800);
+  }
+
+  wispHit() {
+    this.tone(1180, { type: 'sine', dur: 0.5, vol: 0.16, slide: -820 });
+    this.noise({ dur: 0.35, vol: 0.09, freq: 2600 });
+    this.tone(196, { type: 'triangle', dur: 0.45, vol: 0.13, delay: 0.05 });
+  }
+
+  wispNear() {
+    this.tone(1568, { type: 'sine', dur: 0.8, vol: 0.028, slide: -260 });
   }
 
   tone(freq, { type = 'sine', dur = 0.25, vol = 0.18, delay = 0, slide = 0 } = {}) {

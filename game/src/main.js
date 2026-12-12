@@ -6,8 +6,10 @@
 import { generateMaze, placeObjectives, findPath, isWall } from './maze.js';
 import {
   TILE, Particles, drawFloorTile, drawWallTile, drawGate, drawShard,
-  drawKeeper, drawDarkness, drawMinimap,
+  drawKeeper, drawDarkness, drawMinimap, drawTorch, drawWisp, hasTorch,
+  setTheme,
 } from './render.js';
+import { isWall as tileIsWall } from './maze.js';
 import { SoundBank } from './audio.js';
 
 const VIEW = { w: 1280, h: 800 };
@@ -37,7 +39,7 @@ const game = {
   lightRadius: 252, unlocked: false, gateWarned: false,
   echo: 0, echoMax: 1.15, echoCooldown: 0,
   stamina: 1, path: null, pathTarget: null, hoverTile: null,
-  particles: new Particles(), motes: [],
+  particles: new Particles(), motes: [], wisps: [], wispInvuln: 0, themeName: '',
   message: '', messageUntil: 0, shake: 0, winStats: null,
   best: loadBest(), muted: false, startedAt: 0,
 };
@@ -82,14 +84,44 @@ function startLevel(depth, seed) {
   game.parTime = Math.round(solutionLength * 0.62 * DIFFICULTIES[game.difficulty].parScale + shards.length * 14);
   game.solutionLength = solutionLength;
   game.seed = seed;
+  game.themeName = setTheme(depth);
+  game.wispInvuln = 0;
+  game.wisps = spawnWisps(depth);
   revealAround(game.player.x, game.player.y, 3);
   snapCamera();
-  say(depth === 1 ? 'Find the ember shards. Wake the gate.' : `Depth ${depth}. The dark is thicker here.`, 3.4);
+  say(depth === 1
+    ? 'Find the ember shards. Wake the gate. Mind the wisps.'
+    : `Depth ${depth} — ${game.themeName}. The dark is thicker here.`, 3.6);
 }
 
 function say(text, seconds = 2.6) {
   game.message = text;
   game.messageUntil = performance.now() / 1000 + seconds;
+}
+
+// Drowned wisps drift the corridors. They are drawn to lantern light,
+// slow enough to outwalk, and touching one costs five seconds.
+function spawnWisps(depth) {
+  const count = Math.min(4, depth);
+  const wisps = [];
+  const far = [];
+  for (let y = 1; y < game.maze.rows - 1; y++) {
+    for (let x = 1; x < game.maze.cols - 1; x++) {
+      if (tileIsWall(game.maze, x, y)) continue;
+      if (Math.abs(x - 1) + Math.abs(y - 1) < 12) continue;
+      if (x === game.exit.x && y === game.exit.y) continue;
+      far.push([x, y]);
+    }
+  }
+  for (let i = 0; i < count && far.length; i++) {
+    const [x, y] = far[Math.floor((i + 0.5) * far.length / count)];
+    wisps.push({
+      x: (x + 0.5) * TILE, y: (y + 0.5) * TILE,
+      vx: 0, vy: 0, faceX: 1, phase: i * 2.1, wander: Math.random() * Math.PI * 2,
+      whisperAt: 0,
+    });
+  }
+  return wisps;
 }
 
 function revealAround(px, py, radiusTiles) {
@@ -165,6 +197,11 @@ function fireEcho() {
   game.echoCooldown = 6;
   game.time += 3; // the echo costs time: the cavern hears you back
   revealAround(game.player.x, game.player.y, 7.5);
+  for (const w of game.wisps) {
+    const dx = w.x - game.player.x, dy = w.y - game.player.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d < TILE * 8) { w.vx += (dx / d) * 340; w.vy += (dy / d) * 340; }
+  }
   sound.echoPing();
   say('Echo… (+3s)', 1.4);
 }
@@ -350,6 +387,53 @@ function update(dt, now) {
     game.gateWarned = false;
   }
 
+  // Wisps: drift, home in on the light when close, steal time on touch.
+  game.wispInvuln = Math.max(0, game.wispInvuln - dt);
+  for (const w of game.wisps) {
+    const dx = p.x - w.x, dy = p.y - w.y;
+    const d = Math.hypot(dx, dy);
+    w.wander += dt * 0.7;
+    let tx = Math.cos(w.wander) * 26, ty = Math.sin(w.wander * 1.3) * 26;
+    if (d < 300) {
+      const pull = 62 * (1 - d / 340);
+      tx += (dx / (d || 1)) * pull;
+      ty += (dy / (d || 1)) * pull;
+      if (d < 190 && now - w.whisperAt > 7) { w.whisperAt = now; sound.wispNear(); }
+    }
+    const wb = 1 - Math.exp(-dt * 1.6);
+    w.vx += (tx - w.vx) * wb;
+    w.vy += (ty - w.vy) * wb;
+    const wnx = w.x + w.vx * dt, wny = w.y + w.vy * dt;
+    if (!tileIsWall(game.maze, Math.floor(wnx / TILE), Math.floor(w.y / TILE))) w.x = wnx;
+    else w.vx *= -0.6;
+    if (!tileIsWall(game.maze, Math.floor(w.x / TILE), Math.floor(wny / TILE))) w.y = wny;
+    else w.vy *= -0.6;
+    if (Math.abs(w.vx) > 6) w.faceX = Math.sign(w.vx);
+    if (d < 30 && game.wispInvuln <= 0) {
+      game.wispInvuln = 2.2;
+      game.time += 5;
+      game.shake = Math.min(7, game.shake + 5);
+      p.vx -= (dx / (d || 1)) * 240;
+      p.vy -= (dy / (d || 1)) * 240;
+      w.vx = -(dx / (d || 1)) * 300;
+      w.vy = -(dy / (d || 1)) * 300;
+      sound.wispHit();
+      game.particles.spawn(p.x, p.y - 8,
+        { count: 30, speed: 150, life: 0.9, size: 2.8, color: '#a8dcff', rise: 30 });
+      say('A wisp drinks your light! (+5s)', 2.4);
+    }
+    if (Math.random() < dt * 2.2) {
+      game.particles.spawn(w.x, w.y + 10,
+        { count: 1, speed: 12, life: 1.4, size: 1.9, color: '#a8dcff', gravity: 14, drag: 0.4 });
+    }
+  }
+
+  // Fireflies, green-gold, wandering the lit corridors.
+  if (Math.random() < dt * 2.6) {
+    game.particles.spawn(
+      p.x + (Math.random() - 0.5) * 520, p.y + (Math.random() - 0.5) * 380,
+      { count: 1, speed: 16, life: 3.4, size: 1.7, color: '#cfe89a', gravity: -2, drag: 0.15 });
+  }
   // Ambient motes drifting in the lantern light.
   if (Math.random() < dt * 7) {
     game.particles.spawn(p.x + (Math.random() - 0.5) * 340, p.y + (Math.random() - 0.5) * 260,
@@ -427,6 +511,14 @@ function drawWorld(now) {
       if (isWall(game.maze, tx, ty)) drawWallTile(ctx, game.maze, tx, ty, cam);
     }
   }
+  for (let ty = y0; ty <= y1; ty++) {
+    for (let tx = x0; tx <= x1; tx++) {
+      if (isWall(game.maze, tx, ty) && !isWall(game.maze, tx, ty + 1) && hasTorch(tx, ty)) {
+        drawTorch(ctx, tx, ty, cam, now);
+      }
+    }
+  }
+  for (const w of game.wisps) drawWisp(ctx, w, cam, now);
   const lantern = drawKeeper(ctx, game.player, cam, now);
   game.particles.draw(ctx, cam);
   drawDarkness(fog, fctx, game, cam, VIEW, { x: lantern.lanternX, y: lantern.lanternY }, now);
@@ -439,6 +531,24 @@ function drawWorld(now) {
   warm.addColorStop(1, 'rgba(255,190,100,0)');
   ctx.fillStyle = warm;
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+  // Faint god-rays turning slowly inside the lantern light.
+  ctx.save();
+  ctx.translate(game.player.x - cam.x, game.player.y - cam.y);
+  ctx.rotate(now * 0.05);
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    const ray = ctx.createLinearGradient(0, 0, game.lightRadius * 0.95, 0);
+    ray.addColorStop(0, 'rgba(255,205,120,0.05)');
+    ray.addColorStop(1, 'rgba(255,205,120,0)');
+    ctx.fillStyle = ray;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(game.lightRadius * 0.95, -26);
+    ctx.lineTo(game.lightRadius * 0.95, 26);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
   const vig = ctx.createRadialGradient(VIEW.w / 2, VIEW.h / 2, VIEW.h * 0.42, VIEW.w / 2, VIEW.h / 2, VIEW.h * 0.95);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
   vig.addColorStop(1, 'rgba(0,0,0,0.55)');
@@ -459,6 +569,9 @@ function drawHud(now) {
   ctx.fillStyle = '#f3e7cf';
   ctx.font = '600 19px Georgia, serif';
   ctx.fillText(`Depth ${game.depth} · ${DIFFICULTIES[game.difficulty].name}`, 22, 45);
+  ctx.fillStyle = 'rgba(202,161,90,0.85)';
+  ctx.font = 'italic 12.5px Georgia, serif';
+  ctx.fillText(game.themeName, 196, 45);
 
   const stat = (x, label, value, color = '#f3e7cf') => {
     ctx.fillStyle = 'rgba(243,231,207,0.55)';
@@ -502,7 +615,7 @@ function drawHud(now) {
   ctx.fillStyle = 'rgba(243,231,207,0.55)';
   ctx.font = '12.5px Georgia, serif';
   ctx.textAlign = 'right';
-  ctx.fillText(game.unlocked ? 'GATE OPEN — go!' : 'gate barred', VIEW.w - 22, 24);
+  ctx.fillText(game.unlocked ? 'GATE OPEN — go!' : `gate barred · ${game.wisps.length} wisp${game.wisps.length === 1 ? '' : 's'}`, VIEW.w - 22, 24);
   ctx.fillText(game.muted ? 'muted [M]' : 'sound on [M]', VIEW.w - 22, 44);
   ctx.textAlign = 'left';
 
@@ -557,12 +670,32 @@ function drawTitle(now) {
   ctx.beginPath(); ctx.roundRect(lx - 13, ly - 17, 26, 34, 5); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#ffe9b0';
   ctx.beginPath(); ctx.ellipse(lx, ly + 1, 6.5, 10, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#f3e7cf';
+  const titleGrad = ctx.createLinearGradient(0, y + 104, 0, y + 156);
+  titleGrad.addColorStop(0, '#fff6da');
+  titleGrad.addColorStop(0.55, '#f3d9a4');
+  titleGrad.addColorStop(1, '#caa15a');
+  ctx.fillStyle = titleGrad;
+  ctx.shadowColor = 'rgba(255,179,71,0.45)';
+  ctx.shadowBlur = 22;
   ctx.font = '700 58px Georgia, serif';
   ctx.fillText('LANTERN DEEP', VIEW.w / 2, y + 152);
+  ctx.shadowBlur = 0;
+  // Ornament divider: a line, a diamond, a line.
+  ctx.strokeStyle = 'rgba(202,161,90,0.65)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(VIEW.w / 2 - 190, y + 166); ctx.lineTo(VIEW.w / 2 - 18, y + 166);
+  ctx.moveTo(VIEW.w / 2 + 18, y + 166); ctx.lineTo(VIEW.w / 2 + 190, y + 166);
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(VIEW.w / 2, y + 166);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = '#ffb347';
+  ctx.fillRect(-5, -5, 10, 10);
+  ctx.restore();
   ctx.fillStyle = '#caa15a';
   ctx.font = 'italic 19px Georgia, serif';
-  ctx.fillText('a maze in the drowned dark', VIEW.w / 2, y + 184);
+  ctx.fillText('a maze in the drowned dark', VIEW.w / 2, y + 192);
   ctx.fillStyle = 'rgba(243,231,207,0.85)';
   ctx.font = '16.5px Georgia, serif';
   ctx.fillText('Gather the ember shards hidden in the side passages,', VIEW.w / 2, y + 222);
@@ -595,7 +728,7 @@ function drawHelp() {
   drawWorld(performance.now() / 1000);
   ctx.fillStyle = 'rgba(4,6,12,0.55)';
   ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-  const { x, y } = panel(680, 520);
+  const { x, y } = panel(680, 560);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f3e7cf';
   ctx.font = '700 36px Georgia, serif';
@@ -611,6 +744,8 @@ function drawHelp() {
     ['', 'The gate stays barred until every shard is yours.'],
     ['Map', 'Top right. It fills in as you explore; gold diamonds'],
     ['', 'are shards you have seen, the pale one is the gate.'],
+    ['Wisps', 'Pale shades drift toward your light. Touch costs +5s;'],
+    ['', 'an echo blast shoves them back. Outwalk them.'],
     ['Score', 'Beat par time for three stars. Deeper levels are bigger,'],
     ['', 'darker, and hold more shards. Wrong turns cost you time.'],
   ];
@@ -624,7 +759,7 @@ function drawHelp() {
     ctx.font = '16px Georgia, serif';
     ctx.fillText(text, x + 150, ly);
   });
-  button('back', VIEW.w / 2 - 110, y + 448, 220, 48, 'Back');
+  button('back', VIEW.w / 2 - 110, y + 492, 220, 48, 'Back');
   ctx.textAlign = 'left';
 }
 
@@ -724,6 +859,11 @@ function stageShot(kind) {
     if (game.shards[0]) { game.shards[0].taken = true; revealAround((game.shards[0].x + 0.5) * TILE, (game.shards[0].y + 0.5) * TILE, 2.5); }
     for (const s of game.shards) revealAround((s.x + 0.5) * TILE, (s.y + 0.5) * TILE, 1.6);
     revealAround((game.exit.x + 0.5) * TILE, (game.exit.y + 0.5) * TILE, 1.6);
+    if (game.wisps[0]) {
+      game.wisps[0].x = game.player.x + TILE * 3.2;
+      game.wisps[0].y = game.player.y - TILE * 1.4;
+      revealAround(game.wisps[0].x, game.wisps[0].y, 2.2);
+    }
     game.echo = 0.62;
     game.echoCooldown = 3.4;
     game.stamina = 0.72;
@@ -774,6 +914,17 @@ function frame(nowMs) {
   buttons.length = 0;
   if (!SHOT) update(dt, now);
   else game.particles.update(dt);
+  if (game.screen === 'win' && Math.random() < dt * 9) {
+    game.particles.spawn(game.player.x + (Math.random() - 0.5) * 420, game.player.y - 160,
+      { count: 3, speed: 46, life: 2.1, size: 2.6,
+        color: ['#ffd98a', '#ffb347', '#a8dcff', '#cfe89a'][(Math.random() * 4) | 0],
+        gravity: 66, drag: 0.7 });
+  }
+  if (game.screen === 'title' && Math.random() < dt * 5) {
+    game.particles.spawn(game.player.x + (Math.random() - 0.5) * 760,
+      game.player.y + (Math.random() - 0.5) * 460,
+      { count: 1, speed: 14, life: 3.6, size: 1.8, color: '#cfe89a', gravity: -2, drag: 0.12 });
+  }
   if (game.screen === 'title') drawTitle(now);
   else if (game.screen === 'help') drawHelp();
   else {

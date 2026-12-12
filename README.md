@@ -18,9 +18,16 @@ counted; wrong turns cost you both.
 - **Space** sends an echo ping that reveals the map around you — at
   +3 seconds on the clock, because the cavern hears it too.
 - Three difficulties (Wanderer / Keeper / Deepdark) and endless
-  depths: each level is a bigger, darker, loopier maze with more shards.
+  depths: each level is a bigger, darker, loopier maze with more shards,
+  and each depth has its own cavern mood — the Drowned Halls, the
+  Mossroot Warrens, the Ember Vaults, the Violet Deep.
+- Drowned wisps drift toward your light; touching one costs five
+  seconds, and an echo blast shoves them back. Wall braziers pool
+  their own light, crystals grow from the stone, puddles ripple,
+  and fireflies wander the corridors.
 - Procedural seeded mazes, fog-of-war lighting, a map that fills as you
-  explore, particles, and fully synthesised WebAudio sound. No assets,
+  explore, particles, and fully synthesised WebAudio sound — a drowned
+  chord pad, cavern drone and dripping water included. No assets,
   no network: plain static files under `game/`.
 
 Play locally: `node serve.ts`, then open http://localhost:8080.
