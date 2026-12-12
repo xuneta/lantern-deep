@@ -1,0 +1,36 @@
+/* Lantern Deep — page shell. The game itself is one canvas; this only
+   centres it on a dark page and scales it to the window. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: radial-gradient(1200px 700px at 50% 38%, #141c2e 0%, #070a12 62%, #04060c 100%);
+  color: #f3e7cf;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+#stage {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px;
+}
+#game {
+  width: min(1280px, 96vw, calc((100vh - 70px) * 1.6));
+  height: auto;
+  aspect-ratio: 1280 / 800;
+  border: 2px solid rgba(202, 161, 90, 0.55);
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 90px rgba(255, 179, 71, 0.07);
+  background: #070a12;
+  cursor: pointer;
+}
+#hint {
+  margin: 0;
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  color: rgba(243, 231, 207, 0.55);
+  text-align: center;
+}

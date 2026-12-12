@@ -1,0 +1,141 @@
+// Lantern Deep — all sound is synthesised with WebAudio; no audio files.
+// A low cavern drone, soft stone footsteps, ember chimes, an echo ping
+// that answers from the walls, and a small arpeggio when the gate opens.
+
+export class SoundBank {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.master = null;
+  }
+
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return true;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.55;
+    this.master.connect(this.ctx.destination);
+    this.startDrone();
+    return true;
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master) this.master.gain.value = muted ? 0 : 0.55;
+  }
+
+  startDrone() {
+    const ctx = this.ctx;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.035;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 220;
+    for (const freq of [55, 55.7, 110.4]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      osc.connect(filter);
+      osc.start();
+    }
+    // Slow breathing on the drone so the cavern feels alive.
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.07;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0.014;
+    lfo.connect(lfoGain);
+    lfoGain.connect(gain.gain);
+    lfo.start();
+    filter.connect(gain);
+    gain.connect(this.master);
+  }
+
+  tone(freq, { type = 'sine', dur = 0.25, vol = 0.18, delay = 0, slide = 0 } = {}) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq + slide), t0 + dur);
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.05);
+  }
+
+  noise({ dur = 0.08, vol = 0.1, freq = 900, delay = 0 } = {}) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + delay;
+    const len = Math.max(1, (ctx.sampleRate * dur) | 0);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    filter.Q.value = 0.9;
+    const gain = ctx.createGain();
+    gain.gain.value = vol;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t0);
+  }
+
+  footstep(sprinting) {
+    this.noise({ dur: 0.06, vol: sprinting ? 0.075 : 0.05, freq: 320 + Math.random() * 160 });
+  }
+
+  bump() {
+    this.noise({ dur: 0.09, vol: 0.09, freq: 140 });
+    this.tone(72, { type: 'sine', dur: 0.12, vol: 0.08 });
+  }
+
+  shard(index) {
+    const scale = [659.25, 783.99, 987.77, 1174.66, 1318.51];
+    const base = scale[Math.min(index, scale.length - 1)];
+    this.tone(base, { type: 'triangle', dur: 0.5, vol: 0.2 });
+    this.tone(base * 2, { type: 'sine', dur: 0.35, vol: 0.07, delay: 0.03 });
+  }
+
+  echoPing() {
+    this.tone(1567.98, { type: 'sine', dur: 0.7, vol: 0.13 });
+    this.tone(1567.98, { type: 'sine', dur: 0.6, vol: 0.05, delay: 0.22 });
+    this.tone(1567.98, { type: 'sine', dur: 0.5, vol: 0.02, delay: 0.44 });
+  }
+
+  gateLocked() {
+    this.tone(196, { type: 'triangle', dur: 0.3, vol: 0.14 });
+    this.tone(185, { type: 'triangle', dur: 0.4, vol: 0.12, delay: 0.14 });
+  }
+
+  gateOpens() {
+    for (const [i, f] of [392, 523.25, 659.25, 783.99].entries()) {
+      this.tone(f, { type: 'triangle', dur: 0.8, vol: 0.16, delay: i * 0.11 });
+    }
+    this.noise({ dur: 0.7, vol: 0.05, freq: 2400, delay: 0.1 });
+  }
+
+  win() {
+    for (const [i, f] of [523.25, 659.25, 783.99, 1046.5, 1318.51].entries()) {
+      this.tone(f, { type: 'triangle', dur: 1.1, vol: 0.17, delay: i * 0.13 });
+    }
+  }
+
+  click() {
+    this.tone(880, { type: 'triangle', dur: 0.07, vol: 0.08 });
+  }
+}
