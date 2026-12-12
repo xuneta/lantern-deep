@@ -26,6 +26,7 @@ html, body {
   box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7), 0 0 140px rgba(255, 179, 71, 0.13), inset 0 0 0 1px rgba(255,243,214,0.08);
   background: #070a12;
   cursor: pointer;
+  touch-action: none;
 }
 #hint {
   margin: 0;

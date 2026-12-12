@@ -87,7 +87,7 @@ function startLevel(depth, seed) {
   game.themeName = setTheme(depth);
   game.wispInvuln = 0;
   game.wisps = spawnWisps(depth);
-  revealAround(game.player.x, game.player.y, 3);
+  revealAround(game.player.x, game.player.y, revealRadius());
   snapCamera();
   say(depth === 1
     ? 'Find the ember shards. Wake the gate. Mind the wisps.'
@@ -122,6 +122,13 @@ function spawnWisps(depth) {
     });
   }
   return wisps;
+}
+
+function revealRadius() {
+  // Explored ground must cover what the lantern visibly lights, or clicks
+  // on lit corridors are silently rejected. Light reaches ~6.7 tiles on
+  // Keeper; remember most of that, a little less than the full glow.
+  return Math.max(3.1, (game.lightRadius / TILE) * 0.85);
 }
 
 function revealAround(px, py, radiusTiles) {
@@ -245,7 +252,25 @@ canvas.addEventListener('mousemove', (e) => {
     };
   }
 });
-canvas.addEventListener('click', (e) => {
+const MINIMAP = { x: VIEW.w - 292, y: 68, w: 270, h: 250 };
+
+function walkToTile(tx, ty) {
+  const sx = Math.floor(game.player.x / TILE), sy = Math.floor(game.player.y / TILE);
+  const known = (x, y) => game.explored[y * game.maze.cols + x] === 1;
+  const path = findPath(game.maze, sx, sy, tx, ty, known);
+  if (path && path.length > 1) {
+    game.path = path.slice(1);
+    game.pathTarget = { x: tx, y: ty };
+    sound.click();
+    return true;
+  }
+  return false;
+}
+
+// pointerdown, not click: a click is dropped if the pointer drifts even a
+// few pixels between press and release, which felt like dead tiles.
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== undefined && e.button !== 0) return;
   sound.ensure();
   const p = toView(e);
   for (const b of buttons) {
@@ -254,22 +279,45 @@ canvas.addEventListener('click', (e) => {
       return;
     }
   }
-  if (game.screen !== 'play') return;
+  if (game.screen !== 'play' || !game.maze) return;
+  // Clicking the minimap walks to that explored tile.
+  if (p.x >= MINIMAP.x && p.x <= MINIMAP.x + MINIMAP.w
+      && p.y >= MINIMAP.y && p.y <= MINIMAP.y + MINIMAP.h) {
+    const pad = 8, top = 20;
+    const cell = Math.min((MINIMAP.w - pad * 2) / game.maze.cols,
+      (MINIMAP.h - top - pad) / game.maze.rows);
+    const ox = MINIMAP.x + (MINIMAP.w - cell * game.maze.cols) / 2;
+    const oy = MINIMAP.y + top + (MINIMAP.h - top - pad - cell * game.maze.rows) / 2;
+    const tx = Math.floor((p.x - ox) / cell), ty = Math.floor((p.y - oy) / cell);
+    if (tx >= 0 && ty >= 0 && tx < game.maze.cols && ty < game.maze.rows
+        && !isWall(game.maze, tx, ty)
+        && game.explored[ty * game.maze.cols + tx] && walkToTile(tx, ty)) return;
+    say('That part of the map is still dark.', 1.6);
+    return;
+  }
+  if (p.y < 56) return; // HUD bar
   // Click a corridor and the keeper walks the shortest known way there.
-  const tx = Math.floor((p.x + game.cam.x) / TILE);
-  const ty = Math.floor((p.y + game.cam.y) / TILE);
-  if (isWall(game.maze, tx, ty)) return;
   // Only explored ground is clickable: fogged tiles are unknown, so the
   // keeper never paths into (or through) what the lantern has not shown.
-  if (!game.explored[ty * game.maze.cols + tx]) return;
-  const sx = Math.floor(game.player.x / TILE), sy = Math.floor(game.player.y / TILE);
-  const known = (x, y) => game.explored[y * game.maze.cols + x] === 1;
-  const path = findPath(game.maze, sx, sy, tx, ty, known);
-  if (path && path.length > 1) {
-    game.path = path.slice(1);
-    game.pathTarget = { x: tx, y: ty };
-    sound.click();
+  // A click on a wall or a dark edge snaps to the nearest explored floor
+  // within two tiles, so near-misses still walk instead of dying silently.
+  const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
+  const cx = Math.floor(wx / TILE), cy = Math.floor(wy / TILE);
+  const candidates = [];
+  for (let ty = cy - 2; ty <= cy + 2; ty++) {
+    for (let tx = cx - 2; tx <= cx + 2; tx++) {
+      if (tx < 0 || ty < 0 || tx >= game.maze.cols || ty >= game.maze.rows) continue;
+      if (isWall(game.maze, tx, ty)) continue;
+      if (!game.explored[ty * game.maze.cols + tx]) continue;
+      const d = Math.hypot((tx + 0.5) * TILE - wx, (ty + 0.5) * TILE - wy);
+      if (d <= TILE * 2.2) candidates.push({ x: tx, y: ty, d });
+    }
   }
+  candidates.sort((a, b) => a.d - b.d);
+  // Nearest explored floor may have no known route (seen through a wall);
+  // fall through to the next candidate instead of giving up.
+  for (const c of candidates) if (walkToTile(c.x, c.y)) return;
+  say('Too dark to walk there — bring the lantern closer.', 1.6);
 });
 
 function pressButton(id) {
@@ -345,7 +393,7 @@ function update(dt, now) {
   }
   const tileKey = `${Math.floor(p.x / TILE)},${Math.floor(p.y / TILE)}`;
   if (tileKey !== game.lastTile) { game.lastTile = tileKey; game.moves++; }
-  revealAround(p.x, p.y, 3.1);
+  revealAround(p.x, p.y, revealRadius());
 
   // Camera follows with a little look-ahead toward the facing.
   const lookX = p.x + p.faceX * 42 - VIEW.w / 2;
@@ -502,7 +550,8 @@ function drawWorld(now) {
     ctx.beginPath();
     ctx.arc(mx, my, 2.4, 0, Math.PI * 2);
     ctx.fill();
-  } else if (game.hoverTile && game.screen === 'play' && !isWall(game.maze, game.hoverTile.x, game.hoverTile.y)) {
+  } else if (game.hoverTile && game.screen === 'play' && !isWall(game.maze, game.hoverTile.x, game.hoverTile.y)
+      && game.explored[game.hoverTile.y * game.maze.cols + game.hoverTile.x]) {
     ctx.strokeStyle = 'rgba(255,243,214,0.28)';
     ctx.lineWidth = 1.6;
     ctx.strokeRect(game.hoverTile.x * TILE - cam.x + 3, game.hoverTile.y * TILE - cam.y + 3, TILE - 6, TILE - 6);
@@ -657,7 +706,7 @@ function drawHud(now) {
   ctx.fillText(game.muted ? 'muted [M]' : 'sound on [M]', VIEW.w - 22, 44);
   ctx.textAlign = 'left';
 
-  drawMinimap(ctx, game, { x: VIEW.w - 292, y: 68, w: 270, h: 250 }, now);
+  drawMinimap(ctx, game, MINIMAP, now);
 
   if (game.message && performance.now() / 1000 < game.messageUntil) {
     ctx.font = 'italic 600 21px Georgia, serif';
@@ -989,3 +1038,4 @@ else {
   snapCamera();
 }
 requestAnimationFrame(frame);
+window.__lantern = game; // debug/testing hook
